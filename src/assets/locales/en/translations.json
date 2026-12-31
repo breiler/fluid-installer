@@ -175,7 +175,16 @@
             "select-image-description2": "Select the firmware.bin file to flash the controller with.",
             "select-image-button": "Select firmware image",
             "insufficient-space": "Not enough free space on the controller's local filesystem: the selected files need {{needed}} but only {{available}} is available. Delete unneeded files using the File browser, then try again.",
-            "largest-files": "Largest files on the controller:"
+            "largest-files": "Largest files on the controller:",
+            "spiffs-migrate": "This controller stores its files in SPIFFS, which this release cannot read. The installer will back up the files, install the firmware, format the filesystem as LittleFS and restore them. A copy of the files is also downloaded to your computer. Keep the controller connected until it finishes.",
+            "spiffs-too-big": "This controller stores its files in SPIFFS, which this release cannot read, and they are too large to move to LittleFS automatically. Delete unneeded files using the File browser, then try again.",
+            "spiffs-unknown": "Could not check the controller's filesystem. This release cannot read SPIFFS; if the controller uses it, its files are left untouched but will be unavailable until you migrate them.",
+            "spiffs-custom-image": "This controller stores its files in SPIFFS. FluidNC releases after v4.1.1 cannot read it, and installing a custom image does not migrate the files. Back them up first.",
+            "backing-up": "Backing up files",
+            "backing-up-description": "Copying the files from the controller...",
+            "backup-failed": "Could not back up the controller's files, so nothing was changed: {{error}}. To migrate by hand, run $LocalFS/Migrate with an SD card before upgrading.",
+            "backup-kept": "Your files were backed up before the installation. Save a copy before closing this window.",
+            "save-backup": "Save backup"
         },
         "lost-connection": {
             "description": "Lost the connection to the controller",

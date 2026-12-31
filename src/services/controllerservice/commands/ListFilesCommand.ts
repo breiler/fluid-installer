@@ -11,11 +11,25 @@ type ListEntry = {
     size: number;
 };
 
+const parseSize = (line: string, label: string): number | undefined => {
+    const match = line.match(
+        new RegExp(" " + label + ":([0-9.]+) (B|KB|MB|GB)")
+    );
+    if (!match) {
+        return undefined;
+    }
+    const scale = { B: 1, KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3 };
+    return Math.floor(parseFloat(match[1]) * scale[match[2]]);
+};
+
 export class ListFilesCommand extends Command {
     entries: ListEntry[];
     // From the trailing "[/littlefs Free:98.00 KB Used:...]" line;
     // undefined if the firmware did not report it
     freeBytes: number | undefined;
+    // From the same line; SPIFFS or LittleFS for the local filesystem
+    fileSystemType: "spiffs" | "littlefs" | undefined;
+    totalBytes: number | undefined;
 
     /**
      * @param sd list the SD card instead of the local filesystem
@@ -50,11 +64,29 @@ export class ListFilesCommand extends Command {
             });
             return;
         }
-        const free = line.match(/ Free:([0-9.]+) (B|KB|MB|GB)/);
-        if (free) {
-            const scale = { B: 1, KB: 1024, MB: 1024 ** 2, GB: 1024 ** 3 };
-            this.freeBytes = Math.floor(parseFloat(free[1]) * scale[free[2]]);
+        const free = parseSize(line, "Free");
+        if (free !== undefined) {
+            this.freeBytes = free;
+            this.totalBytes = parseSize(line, "Total");
+            const type = line.match(/^\/(spiffs|littlefs)\b/);
+            this.fileSystemType = type?.[1] as "spiffs" | "littlefs";
         }
+    }
+
+    /**
+     * @returns every file and directory beneath the listed directory, with
+     *          paths relative to it
+     */
+    tree(): { path: string; isDirectory: boolean; size: number }[] {
+        const parents: string[] = [];
+        return this.entries.map(({ depth, name, isDirectory, size }) => {
+            parents.length = depth;
+            const path = [...parents, name].join("/");
+            if (isDirectory) {
+                parents[depth] = name;
+            }
+            return { path, isDirectory, size };
+        });
     }
 
     /**

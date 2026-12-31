@@ -45,3 +45,22 @@ test("ListFilesCommand lists a subdirectory", () => {
     );
     expect(new ListFilesCommand(true).command).toBe("$SD/List");
 });
+
+test("ListFilesCommand reports the filesystem type and full paths", () => {
+    const command = new ListFilesCommand();
+    listing.forEach((line) => command.onPushMsg(line));
+
+    expect(command.fileSystemType).toBe("littlefs");
+    expect(command.totalBytes).toBe(192 * 1024);
+    expect(command.tree().map((entry) => entry.path)).toEqual([
+        "config.yaml",
+        "ui",
+        "ui/figui",
+        "ui/figui/index.html.gz",
+        "ui/webui3",
+        "ui/webui3/index.html.gz",
+        "ui/readme.txt",
+        "empty",
+        "index.html.gz"
+    ]);
+});

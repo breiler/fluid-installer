@@ -19,6 +19,7 @@ export enum FirmwareType {
 
 export enum InstallerState {
     SELECT_PACKAGE,
+    BACKING_UP,
     DOWNLOADING,
     CHECKING_SIGNATURES,
     ENTER_FLASH_MODE,

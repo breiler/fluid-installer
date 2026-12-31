@@ -13,6 +13,12 @@ import {
     InstallerState,
     validateSignature
 } from "../../services";
+import {
+    LocalFsBackup,
+    backupLocalFs,
+    restoreLocalFs
+} from "../../services/LocalFsMigration";
+import { createZip } from "../../utils/zip";
 import { Progress } from "../../panels";
 import { FlashProgress } from "../../services/FlashService";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
@@ -55,6 +61,7 @@ const InstallerModal = ({
     const [progress, setProgress] = useState<FlashProgress>(initialProgress);
     const [errorMessage, setErrorMessage] = useState<string | undefined>();
     const [log, setLog] = useState("");
+    const [backup, setBackup] = useState<LocalFsBackup | undefined>();
     const { t } = useTranslation();
     const trackEvent = useTrackEvent();
 
@@ -66,7 +73,22 @@ const InstallerModal = ({
         setLog((l) => l + line + "\n");
     };
 
-    const onInstall = async (baud: number, files: string[]) => {
+    const saveBackup = (backup: LocalFsBackup) => {
+        const url = URL.createObjectURL(
+            new Blob([createZip(backup.files)], { type: "application/zip" })
+        );
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "fluidnc-files-backup.zip";
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
+    };
+
+    const onInstall = async (
+        baud: number,
+        files: string[],
+        migrate: boolean
+    ) => {
         trackEvent(
             TrackCategory.Install,
             TrackAction.InstallClick,
@@ -78,6 +100,33 @@ const InstallerModal = ({
                 " - " +
                 baud
         );
+
+        // Nothing is changed on the controller unless every file is backed up
+        let localFsBackup: LocalFsBackup | undefined;
+        if (migrate) {
+            setState(InstallerState.BACKING_UP);
+            try {
+                localFsBackup = await backupLocalFs(
+                    controllerService!,
+                    onLogData
+                );
+                saveBackup(localFsBackup);
+                setBackup(localFsBackup);
+            } catch (error) {
+                setErrorMessage(
+                    t("modal.installer.backup-failed", {
+                        error: error.message ?? error.toString()
+                    })
+                );
+                setState(InstallerState.ERROR);
+                trackEvent(
+                    TrackCategory.Install,
+                    TrackAction.InstallFail,
+                    "Backup - " + error
+                );
+                return;
+            }
+        }
 
         try {
             await controllerService?.disconnect(false);
@@ -125,6 +174,21 @@ const InstallerModal = ({
                 );
             }
 
+            // Formatting erases the files, so only do it once the new
+            // firmware is running
+            if (localFsBackup) {
+                if (hasErrors || status !== ControllerStatus.CONNECTED) {
+                    controllerService?.serialPort.removeLineReader(reader);
+                    return;
+                }
+                setState(InstallerState.UPLOADING_FILES);
+                await restoreLocalFs(
+                    controllerService!,
+                    localFsBackup,
+                    onLogData
+                );
+            }
+
             if (!hasErrors) {
                 setState(InstallerState.UPLOADING_FILES);
             }
@@ -156,6 +220,11 @@ const InstallerModal = ({
                 })
             );
 
+            // Restart so that the restored configuration is loaded
+            if (localFsBackup) {
+                await controllerService?.hardReset();
+            }
+
             if (!hasErrors) {
                 setState(InstallerState.DONE);
                 trackEvent(
@@ -184,6 +253,18 @@ const InstallerModal = ({
 
     return (
         <Modal centered show={true} size="lg">
+            {state === InstallerState.BACKING_UP && (
+                <Modal.Body>
+                    <h3>{t("modal.installer.backing-up")}</h3>
+                    <p>
+                        {t("modal.installer.backing-up-description")}{" "}
+                        <Spinner />
+                    </p>
+                    <Log show={showLog} onShow={setShowLog}>
+                        {log}
+                    </Log>
+                </Modal.Body>
+            )}
             {state === InstallerState.SELECT_PACKAGE && (
                 <ConfirmPage
                     release={release}
@@ -272,6 +353,14 @@ const InstallerModal = ({
                             <FontAwesomeIcon icon={faBan as IconDefinition} />{" "}
                             {errorMessage}
                         </div>
+                        {backup && (
+                            <>
+                                <p>{t("modal.installer.backup-kept")}</p>
+                                <Button onClick={() => saveBackup(backup)}>
+                                    {t("modal.installer.save-backup")}
+                                </Button>
+                            </>
+                        )}
                         <Log show={showLog} onShow={setShowLog}>
                             {log}
                         </Log>

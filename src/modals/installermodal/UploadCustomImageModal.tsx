@@ -1,12 +1,13 @@
-import React, { useContext, useState } from "react";
+import React, { useContext, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { Spinner } from "../../components/";
-import { Button, Modal } from "react-bootstrap";
+import { Alert, Button, Modal } from "react-bootstrap";
 import {
     ControllerStatus,
     InstallService,
     InstallerState
 } from "../../services";
+import { listLocalFs } from "../../services/LocalFsMigration";
 import { Progress } from "../../panels";
 import { FlashProgress } from "../../services/FlashService";
 import { FontAwesomeIcon } from "@fortawesome/react-fontawesome";
@@ -45,6 +46,16 @@ const UploadCustomImageModal = ({ onClose }: UploadCustomImageModalProps) => {
     const [currentFileData, setCurrentFileData] = useState<
         Uint8Array | undefined
     >();
+
+    // The image's version is unknown, so warn rather than migrate
+    const [isSpiffs, setIsSpiffs] = useState(false);
+    useEffect(() => {
+        if (controllerService?.status === ControllerStatus.CONNECTED) {
+            listLocalFs(controllerService)
+                .then((list) => setIsSpiffs(list.fileSystemType === "spiffs"))
+                .catch((error) => console.log("Could not list LocalFS", error));
+        }
+    }, []);
 
     const onLogData = (data: string) => {
         setLog((l) => l + data);
@@ -137,6 +148,11 @@ const UploadCustomImageModal = ({ onClose }: UploadCustomImageModalProps) => {
                         <h3>{t("modal.installer.select-image")}</h3>
                         <p>{t("modal.installer.select-image-description1")}</p>
                         <p>{t("modal.installer.select-image-description2")}</p>
+                        {isSpiffs && (
+                            <Alert variant="warning">
+                                {t("modal.installer.spiffs-custom-image")}
+                            </Alert>
+                        )}
                         {!currentFile && (
                             <Button onClick={onUpload}>
                                 <FontAwesomeIcon

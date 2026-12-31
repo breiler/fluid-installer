@@ -14,6 +14,7 @@ import {
     GithubReleaseManifest,
     ListFilesCommand
 } from "../../services";
+import { dropsSpiffs, fitsInLittleFs } from "../../services/LocalFsMigration";
 import { ControllerServiceContext } from "../../context/ControllerServiceContext";
 import SelectField from "../../components/fields/SelectField";
 import BooleanField from "../../components/fields/BooleanField";
@@ -28,6 +29,7 @@ const kb = (bytes: number) => Math.ceil(bytes / 1024) + " KB";
 type LocalFsInfo = {
     files: ControllerFile[];
     freeBytes: number;
+    listing: ListFilesCommand;
 };
 
 type SpaceShortage = {
@@ -38,7 +40,11 @@ type SpaceShortage = {
 
 type Props = {
     onCancel: () => void;
-    onInstall: (baud: number, files: string[]) => Promise<void>;
+    onInstall: (
+        baud: number,
+        files: string[],
+        migrate: boolean
+    ) => Promise<void>;
     release: GithubRelease;
     manifest: GithubReleaseManifest;
     choice: FirmwareChoice;
@@ -64,15 +70,20 @@ const ConfirmPage = ({
 
     // A fresh install erases the filesystem, so there is nothing to check
     const needsSpaceCheck = !choice.erase && localFsFiles.length > 0;
+    // An upgrade keeps the filesystem, which the new release must be able to read
+    const needsTypeCheck = !choice.erase && dropsSpiffs(release.name);
+    const needsListing = needsSpaceCheck || needsTypeCheck;
+    const [listFailed, setListFailed] = useState(false);
 
     // List LocalFS once, the first time a LocalFS file is selected.
     // If the controller can't be listed (not FluidNC, or too old to report
     // free space) the check is skipped rather than blocking the install.
     useEffect(() => {
-        if (!needsSpaceCheck || localFs || checkingSpace) {
+        if (!needsListing || localFs || checkingSpace) {
             return;
         }
         if (controllerService?.status !== ControllerStatus.CONNECTED) {
+            setListFailed(true);
             return;
         }
         setCheckingSpace(true);
@@ -82,16 +93,49 @@ const ConfirmPage = ({
                 if (command.freeBytes !== undefined) {
                     setLocalFs({
                         files: command.result(),
-                        freeBytes: command.freeBytes
+                        freeBytes: command.freeBytes,
+                        listing: command
                     });
+                } else {
+                    setListFailed(true);
                 }
             })
-            .catch((error) => console.log("Could not list LocalFS", error))
+            .catch((error) => {
+                console.log("Could not list LocalFS", error);
+                setListFailed(true);
+            })
             .finally(() => setCheckingSpace(false));
-    }, [needsSpaceCheck]);
+    }, [needsListing]);
+
+    const migrate =
+        needsTypeCheck && localFs?.listing.fileSystemType === "spiffs";
+
+    // Everything that will be on the filesystem after migration must fit
+    const migrationFits = (): boolean => {
+        if (!migrate) {
+            return true;
+        }
+        const tree = localFs.listing.tree();
+        const sizes = new Map(
+            tree.filter((e) => !e.isDirectory).map((e) => [e.path, e.size])
+        );
+        localFsFiles.forEach((file) =>
+            sizes.set(
+                file["controller-path"].substring(LOCALFS_PREFIX.length),
+                file.size
+            )
+        );
+        return fitsInLittleFs(
+            Array.from(sizes.values()),
+            tree.filter((e) => e.isDirectory).length,
+            localFs.listing.totalBytes ?? 0
+        );
+    };
+    const tooBigToMigrate = !migrationFits();
 
     const getShortage = (): SpaceShortage | undefined => {
-        if (!needsSpaceCheck || !localFs) {
+        // The free space on SPIFFS says nothing about the space after migration
+        if (!needsSpaceCheck || !localFs || migrate) {
             return undefined;
         }
         // Overwriting a file frees its blocks, so they count as available
@@ -182,6 +226,22 @@ const ConfirmPage = ({
                         })}
                 </Col>
 
+                {migrate && !tooBigToMigrate && (
+                    <Alert variant="warning">
+                        {t("modal.installer.spiffs-migrate")}
+                    </Alert>
+                )}
+                {tooBigToMigrate && (
+                    <Alert variant="danger">
+                        {t("modal.installer.spiffs-too-big")}
+                    </Alert>
+                )}
+                {needsTypeCheck && listFailed && (
+                    <Alert variant="warning">
+                        {t("modal.installer.spiffs-unknown")}
+                    </Alert>
+                )}
+
                 {shortage && (
                     <Alert variant="danger">
                         {t("modal.installer.insufficient-space", {
@@ -225,8 +285,14 @@ const ConfirmPage = ({
                     {t("modal.installer.cancel")}
                 </Button>
                 <Button
-                    onClick={() => onInstall(+baud, files)}
-                    disabled={checkingSpace || !!shortage}
+                    onClick={() => onInstall(+baud, files, migrate)}
+                    disabled={
+                        checkingSpace ||
+                        // Wait for the listing to start
+                        (needsListing && !localFs && !listFailed) ||
+                        !!shortage ||
+                        tooBigToMigrate
+                    }
                 >
                     <FontAwesomeIcon
                         icon={faFire as IconDefinition}
